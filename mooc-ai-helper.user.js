@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         中国大学MOOC-AI答题助手
 // @namespace    https://github.com/jkll72/mooc-ai-helper
-// @version      1.0.3
+// @version      1.0.4
 // @description  参考 zhihuishu-review-memory 前端面板；支持中国大学MOOC 测验/作业/考试提取题干、选项与图片，调用自定义免费 AI API 自动标注并勾选答案。
 // @match        https://www.icourse163.org/learn/*
 // @match        http://www.icourse163.org/learn/*
@@ -158,13 +158,16 @@
             const json = JSON.parse(r.responseText);
             if (json?.error) return reject(new Error(json.error.message || `HTTP ${r.status}`));
             const msg = json?.choices?.[0]?.message;
-            const content = (msg?.content || "").trim();
-            if (content) return resolve(content);
+            const rawContent = (msg?.content || "").replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<think>[\s\S]*$/gi, "").trim();
+            if (rawContent) return resolve(rawContent);
             const reasoning = (msg?.reasoning_content || "").trim();
             if (reasoning) {
-              const m = reasoning.match(/(?:答案|选|选择)[:：\s]*([A-H]+)/gi);
-              const lastHit = m ? m[m.length - 1].replace(/[^A-H]/gi, "") : "";
-              return resolve(lastHit ? `${lastHit}\n${reasoning.slice(-200)}` : reasoning);
+              const tail = reasoning.slice(-400);
+              const m = tail.match(/(?:答案|选|选择|option|answer)[:：\s]*([A-H]+)/gi);
+              const lastHit = m ? m[m.length - 1].replace(/[^A-H]/gi, "").toUpperCase() : "";
+              if (lastHit) return resolve(`${lastHit}\n（已自动隐藏思考过程，仅提取最终结论）`);
+              const lastLine = tail.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).pop() || "";
+              return resolve(lastLine || "（思考模型未输出正文结论，请换用非思考模型）");
             }
             reject(new Error(`AI 返回为空 (HTTP ${r.status}, finish=${json?.choices?.[0]?.finish_reason || "?"})`));
           } catch {
