@@ -1,6 +1,6 @@
 # 中国大学MOOC AI 答题助手 (`mooc-review-memory`)
 
-基于 Tampermonkey / ScriptCat 的中国大学MOOC（icourse163）测验与考试辅助脚本。采用 Shadow DOM 独立侧边栏面板，支持自定义 OpenAI 兼容大模型接口（免费额度可用）、本地缓存复用、多模态识图以及防并发延迟勾选。
+基于 Tampermonkey / ScriptCat 的中国大学MOOC（icourse163）测验与考试辅助脚本。采用 Shadow DOM 独立侧边栏面板，支持自定义 OpenAI 兼容大模型接口（免费额度可用）、多模态识图以及防并发延迟勾选。
 
 ## 功能特性
 
@@ -10,7 +10,7 @@
   - 适配中国大学MOOC 测验/作业（`.m-choiceQuestion` / `.u-questionItem`）与新版考试（`[class*="moocQuestionContainer"]`）。
   - 自动提取题干图片发送给多模态模型；若当前模型不支持识图，自动降级为纯文本重试。
   - 自动识别判断题图标（`u-icon-correct` / `u-icon-wrong`、`✔` / `✘`），避免选项乱序导致反选。
-- **本地缓存与防并发**：按归一化题干与选项内容缓存解答，重做同题秒出；每次自动勾选后间隔 `1500ms`，避免触发平台并发限制。
+- **防并发保护**：每次自动勾选后间隔 `1500ms`，避免触发平台并发限制弹窗。
 - **辅助功能**：支持非认证学习显示测验成绩与解除页面复制限制。
 
 ## 安装与使用

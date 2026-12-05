@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         中国大学MOOC-AI答题助手
-// @namespace    https://www.icourse163.org/
-// @version      1.0.1
-// @description  参考 zhihuishu-review-memory 前端面板；支持中国大学MOOC 测验/作业/考试提取题干与选项，调用自定义免费 AI API 自动标注并勾选答案，支持本地缓存复用。
+// @namespace    https://github.com/jkll72/mooc-review-memory
+// @version      1.0.2
+// @description  参考 zhihuishu-review-memory 前端面板；支持中国大学MOOC 测验/作业/考试提取题干、选项与图片，调用自定义免费 AI API 自动标注并勾选答案。
 // @match        https://www.icourse163.org/learn/*
 // @match        http://www.icourse163.org/learn/*
 // @match        https://www.icourse163.org/spoc/learn/*
@@ -28,7 +28,6 @@
     API_TIMEOUT: "mooc_api_timeout",
     AUTO_CHECK: "mooc_auto_check",
     COLLAPSED: "mooc_panel_collapsed",
-    CACHE: "mooc_ai_cache_v1",
   };
 
   const SCREENS = {
@@ -47,7 +46,6 @@
 
   const PIPELINE_STEPS = [
     { id: "CAPTURE", label: "提取题目" },
-    { id: "CACHE", label: "匹配缓存" },
     { id: "AI", label: "AI 求解" },
     { id: "APPLY", label: "标注/勾选" },
   ];
@@ -56,7 +54,7 @@
     running: false,
     stopFlag: false,
     currentStep: "",
-    stats: { hits: 0, ai: 0 },
+    stats: { done: 0, total: 0 },
   };
 
   // 1. 解除非认证成绩隐藏 & 解除复制限制
@@ -78,17 +76,7 @@
     }, { capture: true });
   });
 
-  // 2. 文本归一化 & 本地缓存存取
-  const norm = (s) => String(s || "").replace(/\s+/g, " ").replace(/[．。、.,:：()（）\[\]]/g, "").trim().toLowerCase();
-  const loadCache = () => {
-    const data = GM_getValue(KEYS.CACHE, {});
-    return data && typeof data === "object" ? data : {};
-  };
-  const saveCache = (cache) => GM_setValue(KEYS.CACHE, cache);
-  const getCacheCount = () => Object.keys(loadCache()).length;
-  const makeQuestionKey = (stemText) => norm(stemText).slice(0, 160);
-
-  // 3. DOM 提取与选项匹配
+  // 2. DOM 提取与选项匹配
   function detectScreen() {
     const h = location.href;
     if (h.includes("newExam") || document.querySelector("[class*='moocQuestionContainer']")) return SCREENS.EXAM;
@@ -138,7 +126,7 @@
       .filter((src) => src && !src.startsWith("data:image/gif"));
   }
 
-  // 4. AI 请求
+  // 3. AI 请求
   function getApiCfg() {
     return {
       baseUrl: (GM_getValue(KEYS.API_BASE, "https://api.siliconflow.cn") || "").replace(/\/+$/, ""),
@@ -209,19 +197,15 @@
     return await postAI(endpoint, cfg, [{ role: "user", content: prompt }]);
   }
 
-  function renderInlineBadge(row, tagText, bodyText, isCached) {
+  function renderInlineBadge(row, tagText, bodyText) {
     const old = row.querySelector(".mooc-ai-ans");
     if (old) old.remove();
     const box = document.createElement("div");
     box.className = "mooc-ai-ans";
-    box.style.cssText = `margin:8px 0;padding:8px 12px;border-radius:10px;font-size:12px;line-height:1.5;white-space:pre-wrap;border:1px solid ${
-      isCached ? "rgba(103,182,122,.45)" : "rgba(121,159,135,.3)"
-    };background:${isCached ? "#e4f4e8" : "#f4f9f5"};color:#295040;`;
+    box.style.cssText = "margin:8px 0;padding:8px 12px;border-radius:10px;font-size:12px;line-height:1.5;white-space:pre-wrap;border:1px solid rgba(121,159,135,.3);background:#f4f9f5;color:#295040;";
     const badge = document.createElement("span");
     badge.textContent = tagText;
-    badge.style.cssText = `display:inline-block;padding:1px 6px;margin-right:8px;border-radius:4px;font-weight:700;font-size:11px;background:${
-      isCached ? "#67b67a" : "#7fbb93"
-    };color:#fff;`;
+    badge.style.cssText = "display:inline-block;padding:1px 6px;margin-right:8px;border-radius:4px;font-weight:700;font-size:11px;background:#7fbb93;color:#fff;";
     const content = document.createElement("span");
     content.textContent = bodyText;
     box.appendChild(badge);
@@ -245,13 +229,12 @@
     return clicked;
   }
 
-  // 5. 主作答流程
+  // 4. 主作答流程
   async function runQuizSolver() {
     if (STATE.running) return;
     STATE.running = true;
     STATE.stopFlag = false;
-    STATE.stats.hits = 0;
-    STATE.stats.ai = 0;
+    STATE.stats = { done: 0, total: 0 };
     panelNotify("start");
 
     try {
@@ -262,7 +245,7 @@
         throw new Error("未检测到测验或考试题目，请先进入作答页面");
       }
 
-      const cache = loadCache();
+      STATE.stats.total = rows.length;
       const autoCheck = GM_getValue(KEYS.AUTO_CHECK, true);
       panelNotify("log", `共识别 ${rows.length} 道题，开始逐题求解…`);
 
@@ -270,40 +253,10 @@
         if (STATE.stopFlag) throw new Error("已手动停止");
         const row = rows[i];
         const stem = extractStemText(row);
-        const key = makeQuestionKey(stem);
         const optNodes = getOptionNodes(row);
         const optTexts = optNodes.map(extractOptionText);
         const isSingleChoice = !!row.querySelector("input[type='radio']") || row.innerText.includes("单选");
 
-        // 先查本地缓存（按选项文本内容匹配，防止乱序）
-        STATE.currentStep = "CACHE";
-        panelNotify("step");
-        const saved = cache[key];
-        if (saved && saved.type === "choice" && Array.isArray(saved.choices) && optNodes.length) {
-          const matchedIndexes = [];
-          optTexts.forEach((t, idx) => {
-            if (saved.choices.includes(norm(t))) matchedIndexes.push(idx);
-          });
-          if (matchedIndexes.length > 0) {
-            STATE.currentStep = "APPLY";
-            panelNotify("step");
-            const finalIndexes = isSingleChoice ? matchedIndexes.slice(0, 1) : matchedIndexes;
-            const letters = finalIndexes.map((idx) => String.fromCharCode(65 + idx)).join("");
-            const clicked = applyChoiceNodes(optNodes, finalIndexes, autoCheck, isSingleChoice);
-            renderInlineBadge(row, "缓存命中", `建议选 ${letters}${saved.raw ? `\n${saved.raw}` : ""}`, true);
-            STATE.stats.hits++;
-            panelNotify("log", `第 ${i + 1} 题命中缓存：${letters}`);
-            if (clicked) await new Promise((r) => setTimeout(r, 1500));
-            continue;
-          }
-        } else if (saved && saved.type === "text" && saved.raw) {
-          renderInlineBadge(row, "缓存命中", saved.raw, true);
-          STATE.stats.hits++;
-          panelNotify("log", `第 ${i + 1} 题命中缓存（填空/主观）`);
-          continue;
-        }
-
-        // 未命中则调用 AI
         STATE.currentStep = "AI";
         panelNotify("step");
         const optBlock = optTexts.length
@@ -315,30 +268,25 @@
 
         STATE.currentStep = "APPLY";
         panelNotify("step");
+        let clicked = false;
         if (optNodes.length) {
           const firstLine = raw.split(/\r?\n/)[0] || "";
           const rawLetters = Array.from(new Set((firstLine.toUpperCase().match(/[A-H]/g) || [])));
           const idxs = rawLetters.map((l) => l.charCodeAt(0) - 65).filter((idx) => idx >= 0 && idx < optNodes.length);
           const finalIndexes = isSingleChoice ? idxs.slice(0, 1) : idxs;
           const finalLetters = finalIndexes.map((idx) => String.fromCharCode(65 + idx)).join("");
-          const clicked = applyChoiceNodes(optNodes, finalIndexes, autoCheck, isSingleChoice);
-          renderInlineBadge(row, "AI 求解", raw, false);
-          if (finalIndexes.length) {
-            cache[key] = { type: "choice", choices: finalIndexes.map((idx) => norm(optTexts[idx])), raw, updatedAt: Date.now() };
-            saveCache(cache);
-          }
+          clicked = applyChoiceNodes(optNodes, finalIndexes, autoCheck, isSingleChoice);
+          renderInlineBadge(row, "AI 求解", raw);
           panelNotify("log", `第 ${i + 1} 题 (${stem.slice(0, 10)}…) AI 求解完成：${finalLetters || "请看解析"}`);
-          await new Promise((r) => setTimeout(r, clicked ? 1500 : 450));
         } else {
-          renderInlineBadge(row, "AI 求解", raw, false);
-          cache[key] = { type: "text", raw, updatedAt: Date.now() };
-          saveCache(cache);
+          renderInlineBadge(row, "AI 求解", raw);
           panelNotify("log", `第 ${i + 1} 题 AI 已给出文本参考`);
-          await new Promise((r) => setTimeout(r, 450));
         }
-        STATE.stats.ai++;
+        STATE.stats.done++;
+        panelNotify("step");
+        await new Promise((r) => setTimeout(r, clicked ? 1500 : 450));
       }
-      panelNotify("log", `本轮完成：缓存命中 ${STATE.stats.hits} 题，AI 求解 ${STATE.stats.ai} 题`);
+      panelNotify("log", `本轮完成：共求解 ${STATE.stats.done} 题`);
     } catch (err) {
       panelNotify("error", err?.message || String(err));
     } finally {
@@ -347,7 +295,7 @@
     }
   }
 
-  // 6. Shadow DOM 侧边控制面板（参考 zhihuishu-review-memory）
+  // 5. Shadow DOM 侧边控制面板（参考 zhihuishu-review-memory）
   let panelCtx = null;
   function panelNotify(event, detail) {
     if (panelCtx) panelCtx.handle(event, detail);
@@ -391,7 +339,7 @@
         .form-group{display:flex;flex-direction:column;gap:4px}
         .form-group label{color:#789686;font-size:10px;letter-spacing:.06em;text-transform:uppercase}
         .form-group input{background:#fff;border:1px solid rgba(131,170,146,.22);color:#365044;border-radius:12px;padding:9px 10px;font-size:11px;outline:none;width:100%}
-        .steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:12px}
+        .steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:12px}
         .step{text-align:center;padding:8px 3px;border-radius:12px;font-size:10px;color:#88a093;background:rgba(255,255,255,.54);border:1px solid rgba(125,164,138,.12)}
         .step.active{color:#295040;border-color:rgba(111,165,127,.28);background:linear-gradient(180deg,#dff1e3,#d5ebdb);font-weight:700}
         .meta{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
@@ -434,7 +382,6 @@
               </div>
               <div class="btns" style="margin:8px 0 0 0">
                 <button class="btn btn-start" id="btn-save-settings" type="button">保存配置</button>
-                <button class="btn btn-stop" id="btn-clear-cache" type="button">清空缓存</button>
               </div>
             </div>
             <div class="section-label">运行状态</div>
@@ -443,7 +390,7 @@
               <span class="tag" id="tag-run">已停止</span>
               <span class="tag" id="tag-screen">当前：—</span>
               <span class="tag" id="tag-api">API：—</span>
-              <span class="tag" id="tag-cache">缓存 0 | AI 0 | 库 0</span>
+              <span class="tag" id="tag-progress">进度 0/0</span>
             </div>
             <div class="btns">
               <button class="btn btn-start" id="btn-start" type="button">开始答题</button>
@@ -493,7 +440,7 @@
       tagRun.className = `tag ${STATE.running ? "on" : ""}`;
       shadow.getElementById("tag-screen").textContent = `当前：${SCREEN_LABELS[detectScreen()] || "未知"}`;
       shadow.getElementById("tag-api").textContent = `API：${cfg.apiKey ? cfg.model.split("/").pop() : "未配置"}`;
-      shadow.getElementById("tag-cache").textContent = `缓存 ${STATE.stats.hits} | AI ${STATE.stats.ai} | 库 ${getCacheCount()}`;
+      shadow.getElementById("tag-progress").textContent = `进度 ${STATE.stats.done}/${STATE.stats.total}`;
       shadow.querySelectorAll(".step").forEach((el) => {
         el.classList.toggle("active", el.dataset.id === STATE.currentStep);
       });
@@ -515,11 +462,6 @@
       GM_setValue(KEYS.AUTO_CHECK, inpAutoCheck.checked);
       settingsPanel.classList.remove("open");
       addLog("配置已保存");
-      refreshStatus();
-    };
-    shadow.getElementById("btn-clear-cache").onclick = () => {
-      GM_setValue(KEYS.CACHE, {});
-      addLog("已清空本地 AI 缓存");
       refreshStatus();
     };
     shadow.getElementById("btn-start").onclick = () => runQuizSolver();
