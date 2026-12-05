@@ -1,4 +1,4 @@
-# 中国大学MOOC AI 答题助手 (`mooc-review-memory`)
+# 中国大学MOOC AI 答题助手 (`mooc-ai-helper`)
 
 基于 Tampermonkey / ScriptCat 的中国大学MOOC（icourse163）测验与考试辅助脚本。采用 Shadow DOM 独立侧边栏面板，支持自定义 OpenAI 兼容大模型接口（免费额度可用）、多模态识图以及防并发延迟勾选。
 
@@ -16,7 +16,7 @@
 ## 安装与使用
 
 1. 安装浏览器扩展 [Tampermonkey](https://www.tampermonkey.net/) 或 [ScriptCat](https://scriptcat.org/)。
-2. 打开本仓库中的 [`mooc-review-memory.user.js`](mooc-review-memory.user.js) 点击 Raw 安装，或新建脚本复制全部内容保存。
+2. 打开本仓库中的 [`mooc-ai-helper.user.js`](mooc-ai-helper.user.js) 点击 Raw 安装，或新建脚本复制全部内容保存。
 3. 打开中国大学MOOC 测验或考试页面，点击右侧面板右上角 `⚙` 填入 `API Base URL`、`API Key` 和 `Model Name` 并保存。
 4. 点击 **「开始答题」** 即可逐题求解并标注/勾选。
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         中国大学MOOC-AI答题助手
-// @namespace    https://github.com/jkll72/mooc-review-memory
-// @version      1.0.2
+// @namespace    https://github.com/jkll72/mooc-ai-helper
+// @version      1.0.3
 // @description  参考 zhihuishu-review-memory 前端面板；支持中国大学MOOC 测验/作业/考试提取题干、选项与图片，调用自定义免费 AI API 自动标注并勾选答案。
 // @match        https://www.icourse163.org/learn/*
 // @match        http://www.icourse163.org/learn/*
